@@ -1,54 +1,26 @@
-# yamllint disable rule:line-length rule:document-start
-stages:
-  - mirror
-
-workflow:
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-    - when: never
-
-variables:
-  GIT_STRATEGY: clone
-  GIT_DEPTH: "0"
-  GITHUB_MIRROR_REPO: bovf/herdr-app-nix
-  CODEBERG_MIRROR_REPO: bovfbovf/herdr-app-nix
+stages: [mirror]
 
 mirror:main:
   stage: mirror
-  tags:
-    - nix-cache
+  tags: [nix-cache]
   resource_group: main-mirror-push
-  timeout: 30m
+  timeout: 15m
+  variables:
+    GIT_STRATEGY: clone
+    GIT_DEPTH: "0"
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
   script:
     - |
-      set -euo pipefail
-
-      git checkout -B "$CI_DEFAULT_BRANCH" "origin/$CI_DEFAULT_BRANCH"
-
-      github_url="${GITHUB_MIRROR_URL:-}"
-      if [ -z "$github_url" ] && [ -n "${GITHUB_TOKEN:-}" ]; then
-        github_url="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_MIRROR_REPO}.git"
-      fi
-
-      codeberg_url="${CODEBERG_MIRROR_URL:-}"
-      if [ -z "$codeberg_url" ] && [ -n "${CODEBERG_TOKEN:-}" ]; then
-        codeberg_url="https://bovfbovf:${CODEBERG_TOKEN}@codeberg.org/${CODEBERG_MIRROR_REPO}.git"
-      fi
-
-      mirror_push() {
-        local name="$1"
-        local url="$2"
-
-        if [ -z "$url" ]; then
-          echo "Skipping $name mirror; URL/token variable is not configured."
-          return 0
-        fi
-
-        echo "Pushing $CI_DEFAULT_BRANCH to $name mirror"
-        git push --force "$url" "$CI_DEFAULT_BRANCH:$CI_DEFAULT_BRANCH"
+      set +x
+      set -eu
+      : "${GITHUB_TOKEN:?missing protected GITHUB_TOKEN}" "${CODEBERG_TOKEN:?missing protected CODEBERG_TOKEN}"
+      export GIT_TERMINAL_PROMPT=0
+      # Serve just this push from the job environment, without secrets in URLs or git config.
+      push_main() {
+        git -c credential.helper= -c http.followRedirects=false \
+          -c 'credential.helper=!f() { if [ "$1" = get ]; then printf "password=%s\n" "$PUSH_TOKEN"; fi; }; f' \
+          push "$1" "$CI_COMMIT_SHA:refs/heads/main"
       }
-
-      mirror_push github "$github_url"
-      mirror_push codeberg "$codeberg_url"
+      PUSH_TOKEN="$GITHUB_TOKEN" push_main https://x-access-token@github.com/bovf/herdr-app-nix.git
+      PUSH_TOKEN="$CODEBERG_TOKEN" push_main https://bovfbovf@codeberg.org/bovfbovf/herdr-app-nix.git
